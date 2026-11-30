@@ -1,29 +1,61 @@
-# Lanzador con túnel SSH
+# Túneles SSH nativos
 
-Este lanzador opcional utiliza la preparación de conexión por base del MCP. Requiere Node.js y el cliente `ssh` de OpenSSH, autenticación por clave sin interacción (clave local o agente) y la clave del servidor previamente verificada en `known_hosts`. Nunca desactiva la verificación de identidad ni guarda contraseñas SSH. Después de actualizar el código, ejecutá `npm run build` y reconectá los clientes MCP que ya estuvieran abiertos.
+`postgres-mcp-server` soporta túneles SSH bajo demanda configurados directamente en `.env` y ejecutados desde `dist/index.js`, sin archivos adicionales ni cambiar el comando en los clientes MCP.
 
-## Preparación
+Requiere el cliente `ssh` de OpenSSH en el sistema, autenticación por clave sin interacción (clave local, `~/.ssh/config` o `ssh-agent`) y la clave del servidor presente en `known_hosts` (`StrictHostKeyChecking=yes`).
 
-1. Copiá `ssh-tunnel.example.json` a `ssh-tunnel.json` (ignorado por Git).
-2. Configurá `host`, `user` y, opcionalmente, `sshPort`, `localPort`, `remotePort` e `identityFile`. Los puertos predeterminados son 22, 15432 y 5432. El destino remoto es siempre `127.0.0.1` de la VPS.
-3. El arranque bajo demanda está asociado únicamente a los identificadores `HOMERO_SE7EN_VILLAGE` y `HOMERO_SE7EN_VILLAGE_DEV`. En el `.env`, cambiá **solo host y puerto** de esas dos bases a `127.0.0.1:15432`. Conservá credenciales, nombres de base, parámetros de conexión y permisos. Las demás conexiones no cambian; no configures otras bases para depender de este puerto sin ampliar explícitamente esa asociación.
-4. Ejecutá `node scripts/start-with-ssh.mjs --check`. Comprueba el túnel y una respuesta del protocolo PostgreSQL sin autenticarse ni ejecutar SQL; después libera su uso sin interrumpir otros clientes activos.
-5. En el cliente MCP, cambiá el comando a `node D:/work/postgres-mcp-server/scripts/start-with-ssh.mjs`. Conservá `POSTGRES_ENV_PATH` y las demás opciones.
+## Configuración en `.env`
 
-Se puede indicar otra configuración con `POSTGRES_SSH_CONFIG_PATH`. El lanzador conserva el entorno del MCP y transmite su protocolo por stdin/stdout; los diagnósticos van únicamente a stderr. No usar `npm run start:ssh` como comando stdio del cliente, porque npm puede escribir mensajes adicionales en stdout.
+### 1. Perfil compartido por servidor (recomendado cuando hay varias DBs en el mismo VPS)
 
-## Funcionamiento y fallos
+```dotenv
+POSTGRES_SSH_SE7EN_HOST=72.60.61.147
+POSTGRES_SSH_SE7EN_USER=root
+# Opcionales:
+# POSTGRES_SSH_SE7EN_PORT=22
+# POSTGRES_SSH_SE7EN_IDENTITY_FILE=~/.ssh/id_ed25519
+# POSTGRES_SSH_SE7EN_REMOTE_HOST=127.0.0.1
+# POSTGRES_SSH_SE7EN_REMOTE_PORT=5432
+# POSTGRES_SSH_SE7EN_LOCAL_PORT=15432
 
-- Escucha solo en `127.0.0.1`; no publica la base en la red de tu PC.
-- El MCP inicia y permite listar bases sin leer la configuración SSH ni abrir el túnel. Solo las operaciones sobre las dos bases de Seven esperan a que esté disponible; las operaciones de otros proyectos continúan independientemente, incluso si falta `ssh-tunnel.json`.
-- La primera operación de Seven abre el túnel y espera su disponibilidad (hasta unos 25 segundos contando el coordinador). Las llamadas concurrentes comparten ese intento. Un fallo afecta únicamente a esas operaciones; la siguiente llamada de Seven vuelve a intentar abrirlo.
-- No usa como alternativa la IP pública si SSH falla.
-- Los clientes que usan la misma configuración comparten el túnel mediante un coordinador local. Al terminar el último cliente, el coordinador cierra SSH después de un segundo de gracia. Cerrar un cliente no interrumpe los demás.
-- Si SSH se desconecta, el MCP y las demás bases siguen disponibles. La siguiente operación de Seven solicita de nuevo el túnel. No se reintentan consultas SQL automáticamente ni se promete continuar transacciones interrumpidas: hay que comprobar su resultado antes de repetir una escritura.
-- Si el puerto local está ocupado por un proceso ajeno, falla de forma segura: no lo reutiliza ni lo mata. El coordinador verifica que los clientes compartan el mismo destino y configuración antes de habilitar operaciones de Seven.
-- Cambiar el destino en un `.env` compartido afecta a todos los clientes que lo usan: también deben arrancar mediante este lanzador o contar con ese túnel disponible.
-- Si un cliente es terminado por el sistema operativo, cerrar su conexión al coordinador libera su uso del túnel. Matar forzosamente el propio coordinador sí puede impedir la limpieza de SSH. Comprobá siempre la identidad del proceso antes de cerrarlo manualmente.
+POSTGRES_DB_HOMERO_SE7EN_VILLAGE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/homero
+POSTGRES_DB_HOMERO_SE7EN_VILLAGE_SSH=SE7EN
 
-## Antes de cerrar el acceso público
+POSTGRES_DB_CARTEDOR_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/cartedor
+POSTGRES_DB_CARTEDOR_SSH=SE7EN
+```
 
-Verificá ambos accesos mediante una consulta de solo lectura con el MCP. Solo después restringí el puerto público con una regla compatible con Docker Swarm que conserve el acceso local de la VPS. El lanzador no modifica el cortafuegos, PostgreSQL ni el servidor remoto.
+### 2. Configuración directa por base (u override sobre un perfil)
+
+```dotenv
+POSTGRES_DB_HOMERO_PAMELA_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/homero
+POSTGRES_DB_HOMERO_PAMELA_SSH_HOST=pamela
+# Si `pamela` está definido en ~/.ssh/config con User e IdentityFile, no hace falta repetirlos.
+```
+
+## Verificación desde CLI
+
+Antes de cerrar el puerto público `5432` en un servidor, probá el túnel sin iniciar el servidor MCP ni ejecutar SQL:
+
+```powershell
+# Verifica todos los túneles SSH declarados en .env
+node dist/index.js --check-ssh
+
+# Verifica un perfil o una base puntual
+node dist/index.js --check-ssh=SE7EN
+node dist/index.js --check-ssh=CARTEDOR
+```
+
+La prueba abre (o reutiliza) el túnel, envía un `SSLRequest` del protocolo PostgreSQL para confirmar que el motor responde del otro lado sin autenticarse, y libera su referencia sin cortar a otros clientes activos.
+
+## Funcionamiento y aislamiento
+
+- **Solo loopback (`127.0.0.1`):** nunca expone el puerto reenviado en la red local.
+- **Puerto local dinámico por defecto:** si omitís `LOCAL_PORT`, el coordinador reserva automáticamente un puerto libre en `127.0.0.1` y reescribe en memoria el destino del `pg.Pool`, evitando choques con otros procesos locales (como DBeaver o `ssh-manager`).
+- **Apertura perezosa por destino:** `initialize` y `list_databases` no abren SSH. Cada túnel se levanta recién cuando una herramienta consulta una base asociada a ese servidor; si un servidor falla, las demás bases siguen operativas.
+- **Coordinador compartido multi-cliente:** varias instancias MCP abiertas en paralelo (Antigravity, OpenCode, Claude Code, Codex) comparten un único proceso `ssh` por servidor mediante Named Pipe / Unix socket, cerrándolo 1 segundo después de desconectarse el último cliente.
+- **Recarga en caliente:** al editar `.env` y quitar o cambiar un perfil SSH, se drenan las conexiones previas y se libera el túnel anterior automáticamente.
+
+## Cierre seguro del puerto 5432 en Docker Swarm
+
+En nodos con Docker Swarm donde `postgres` publica `5432` en modo `ingress`, `ufw` o `INPUT` no interceptan el tráfico DNAT de Docker. Usá una tabla `nftables` en `prerouting` (`priority dstnat - 10`) filtrando la interfaz pública (ej. `eth0`) para bloquear acceso externo conservando `127.0.0.1:5432` y las redes internas de Swarm.

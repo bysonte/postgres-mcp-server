@@ -41,7 +41,7 @@ Para usar `.env` junto al proyecto, omití `environment`. Si usás el paquete in
 
 ### Acceso por túnel SSH
 
-El lanzador opcional `scripts/start-with-ssh.mjs` inicia el MCP sin esperar SSH y abre el túnel solo al usar las bases de Seven Village. Un fallo del túnel no bloquea las demás bases ni cambia sus permisos. Consultá [la configuración y las comprobaciones](docs/ssh-tunnel.md).
+`dist/index.js` soporta túneles SSH bajo demanda configurados directamente en `.env` (perfiles `POSTGRES_SSH_<PERFIL>_*` + `POSTGRES_DB_<ID>_SSH=<PERFIL>` o `POSTGRES_DB_<ID>_SSH_HOST=...`). Abre un único túnel compartido por servidor recién al consultar una base que lo requiera, asigna un puerto loopback libre automáticamente y aísla fallos sin afectar al resto de las bases. Verificá los túneles con `node dist/index.js --check-ssh`. Más detalles en [docs/ssh-tunnel.md](docs/ssh-tunnel.md).
 
 ## Herramientas
 

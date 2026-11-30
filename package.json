@@ -19,7 +19,6 @@
   "files": [
     "dist",
     "scripts/*.mjs",
-    "ssh-tunnel.example.json",
     "docs/ssh-tunnel.md",
     ".env.example"
   ],
@@ -31,6 +30,7 @@
     "dev": "tsc --watch",
     "start": "node dist/index.js",
     "start:ssh": "node scripts/start-with-ssh.mjs",
+    "check:ssh": "node dist/index.js --check-ssh",
     "prepare": "npm run build"
   },
   "keywords": [

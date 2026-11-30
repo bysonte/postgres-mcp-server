@@ -15,7 +15,6 @@ coverage/
 .env.development.local
 .env.test.local
 .env.production.local
-ssh-tunnel.json
 
 # Editor directories and files
 .idea/

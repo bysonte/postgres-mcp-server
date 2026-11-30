@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DatabaseRegistry, type RegistryOptions } from "./lib/database-registry.js";
 import { logger } from "./lib/logger.js";
+import { checkConfiguredTunnels, extractCheckSshFlag } from "./lib/ssh-check.js";
 import { createServer } from "./server.js";
 
 interface RuntimeOptions {
@@ -10,6 +11,16 @@ interface RuntimeOptions {
 
 /** Importable runtime: optional connection preparation is scoped to each tool call. */
 export async function run(argv: string[] = process.argv.slice(2), options: RuntimeOptions = {}): Promise<void> {
+  const checkFlag = extractCheckSshFlag(argv);
+  if (checkFlag.enabled) {
+    await checkConfiguredTunnels({
+      args: argv,
+      logger,
+      ...(checkFlag.target !== undefined && { target: checkFlag.target }),
+    });
+    return;
+  }
+
   const registry = new DatabaseRegistry({ args: argv, logger, ...(options.beforeDatabase && { beforeDatabase: options.beforeDatabase }) });
   await registry.initialize();
   const server = createServer({ name: "postgres-mcp-server", version: process.env.npm_package_version ?? "1.0.0" }, { registry, logger });

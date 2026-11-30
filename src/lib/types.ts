@@ -47,10 +47,21 @@ export interface PostgresConfig {
   statementTimeoutMs: number;
 }
 
+export interface SshTunnelConfig {
+  host: string;
+  user?: string;
+  sshPort: number;
+  localPort?: number;
+  remoteHost: string;
+  remotePort: number;
+  identityFile?: string;
+}
+
 export interface AppConfig {
   name: string;
   version: string;
   postgres: PostgresConfig;
+  ssh?: SshTunnelConfig;
   transactionTimeoutMs: number;
   monitorIntervalMs: number;
   enableTransactionMonitor: boolean;

@@ -5,11 +5,16 @@ const mocks = vi.hoisted(() => ({
   registry: { initialize: vi.fn(), shutdown: vi.fn() },
   server: { connect: vi.fn(), close: vi.fn() },
   registryOptions: vi.fn(),
+  checkTunnels: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("../src/lib/database-registry.js", () => ({
   DatabaseRegistry: vi.fn(function (options) { mocks.registryOptions(options); return mocks.registry; }),
 }));
+vi.mock("../src/lib/ssh-check.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/ssh-check.js")>();
+  return { ...actual, checkConfiguredTunnels: mocks.checkTunnels };
+});
 vi.mock("../src/server.js", () => ({ createServer: vi.fn(() => mocks.server) }));
 vi.mock("../src/lib/logger.js", () => ({ logger: mocks.logger }));
 vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({ StdioServerTransport: vi.fn(function () {}) }));
@@ -76,5 +81,12 @@ describe("importable MCP runtime", () => {
     expect(mocks.registry.shutdown).toHaveBeenCalledOnce();
     expect(removeProcess).toHaveBeenCalledWith("SIGTERM", expect.any(Function));
     expect(removeInput).toHaveBeenCalledWith("end", expect.any(Function));
+  });
+
+  it("executes --check-ssh without starting the MCP stdio server", async () => {
+    mocks.checkTunnels.mockResolvedValueOnce(1);
+    await run(["--check-ssh=SE7EN"]);
+    expect(mocks.checkTunnels).toHaveBeenCalledWith(expect.objectContaining({ target: "SE7EN" }));
+    expect(mocks.server.connect).not.toHaveBeenCalled();
   });
 });

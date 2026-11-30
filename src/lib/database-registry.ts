@@ -2,10 +2,11 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import pg from "pg";
 import { DEFAULT_ENV_PATH, parseDatabaseDefinitions, type DatabaseDefinition } from "./config.js";
-import type { AppConfig } from "./types.js";
+import type { AppConfig, SshTunnelConfig } from "./types.js";
 import type { Logger } from "./logger.js";
 import { logger as defaultLogger } from "./logger.js";
 import { TransactionManager } from "./transaction-manager.js";
+import { rewritePostgresEndpoint, TunnelManager } from "./tunnel-manager.js";
 
 interface Connection {
   definition: DatabaseDefinition;
@@ -32,9 +33,27 @@ export interface RegistryOptions {
   envPath?: string;
   env?: NodeJS.ProcessEnv;
   args?: string[];
-  poolFactory?: (config: AppConfig) => pg.Pool;
+  poolFactory?: (config: AppConfig, resolveLocalPort?: () => number) => pg.Pool;
   logger?: Logger;
   beforeDatabase?: (name: string) => Promise<void>;
+  tunnels?: TunnelManager;
+}
+
+function createTunneledClient(resolveLocalPort: () => number): new (config?: string | pg.ClientConfig) => pg.ClientBase {
+  return class TunneledClient extends pg.Client {
+    constructor(clientConfig?: string | pg.ClientConfig) {
+      const port = resolveLocalPort();
+      const base = typeof clientConfig === "string" ? { connectionString: clientConfig } : { ...clientConfig };
+      super({
+        ...base,
+        host: "127.0.0.1",
+        port,
+        ...(base.connectionString !== undefined && {
+          connectionString: rewritePostgresEndpoint(base.connectionString, "127.0.0.1", port),
+        }),
+      });
+    }
+  };
 }
 
 /** Re-read on every tool call. A change revokes the old snapshot before any new work is admitted. */
@@ -43,9 +62,10 @@ export class DatabaseRegistry {
   private readonly explicitPath: boolean;
   private readonly env: NodeJS.ProcessEnv;
   private readonly args: string[];
-  private readonly poolFactory: (config: AppConfig) => pg.Pool;
+  private readonly poolFactory: (config: AppConfig, resolveLocalPort?: () => number) => pg.Pool;
   private readonly log: Logger;
   private readonly beforeDatabase: RegistryOptions["beforeDatabase"];
+  private readonly tunnels: TunnelManager;
   private active = new Map<string, Connection>();
   private fingerprint: string | undefined;
   private fileWasPresent = false;
@@ -60,12 +80,17 @@ export class DatabaseRegistry {
     this.envPath = options.envPath ?? this.env.POSTGRES_ENV_PATH ?? DEFAULT_ENV_PATH;
     this.log = options.logger ?? defaultLogger;
     this.beforeDatabase = options.beforeDatabase;
-    this.poolFactory = options.poolFactory ?? ((config) => new pg.Pool({
-      connectionString: config.postgres.databaseUrl,
-      max: config.postgres.maxConnections,
-      idleTimeoutMillis: config.postgres.idleTimeoutMs,
-      statement_timeout: config.postgres.statementTimeoutMs,
-    }));
+    this.tunnels = options.tunnels ?? new TunnelManager();
+    this.poolFactory = options.poolFactory ?? ((config, resolveLocalPort) => {
+      const Client = config.ssh && resolveLocalPort ? createTunneledClient(resolveLocalPort) : undefined;
+      return new pg.Pool({
+        connectionString: config.postgres.databaseUrl,
+        max: config.postgres.maxConnections,
+        idleTimeoutMillis: config.postgres.idleTimeoutMs,
+        statement_timeout: config.postgres.statementTimeoutMs,
+        ...(Client !== undefined && { Client }),
+      });
+    });
   }
 
   private async synchronized<T>(action: () => Promise<T>): Promise<T> {
@@ -89,7 +114,9 @@ export class DatabaseRegistry {
 
   private createConnection(definition: DatabaseDefinition): Connection {
     const { config } = definition;
-    const pool = this.poolFactory(config);
+    const ssh = config.ssh;
+    const resolveLocalPort = ssh ? () => this.tunnels.localPortFor(ssh) : undefined;
+    const pool = this.poolFactory(config, resolveLocalPort);
     pool.on("error", () => this.log.error("Unexpected PostgreSQL idle client error"));
     const transactions = new TransactionManager(
       config.transactionTimeoutMs, config.monitorIntervalMs, config.enableTransactionMonitor, this.log,
@@ -105,6 +132,14 @@ export class DatabaseRegistry {
     try { await connection.pool.end(); } catch { this.log.error("Could not close PostgreSQL pool"); }
   }
 
+  private retainActiveTunnels(): void {
+    const configs: SshTunnelConfig[] = [];
+    for (const { definition } of this.active.values()) {
+      if (definition.config.ssh) configs.push(definition.config.ssh);
+    }
+    this.tunnels.retain(configs);
+  }
+
   private async refresh(): Promise<void> {
     if (this.closed) throw new Error("Server is shutting down");
     let content: string;
@@ -115,6 +150,7 @@ export class DatabaseRegistry {
       this.active.clear();
       this.fingerprint = undefined;
       await Promise.all(previous.map((connection) => this.retire(connection)));
+      this.tunnels.retain([]);
       throw new Error("Configuration unavailable: check POSTGRES_ENV_PATH");
     }
     const fingerprint = createHash("sha256").update(content).digest("hex");
@@ -130,6 +166,7 @@ export class DatabaseRegistry {
       if (this.namedMode && definitions.has("default")) throw new Error("Named databases removed");
     } catch {
       await Promise.all([...previous.values()].map((connection) => this.retire(connection)));
+      this.tunnels.retain([]);
       throw new Error("Configuration invalid: correct the .env file to restore access");
     }
     const next = new Map<string, Connection>();
@@ -145,10 +182,12 @@ export class DatabaseRegistry {
         if (!next.has(name)) next.set(name, this.createConnection(definition));
       }
       this.active = next;
+      this.retainActiveTunnels();
       if (!definitions.has("default")) this.namedMode = true;
       this.fingerprint = fingerprint;
     } catch {
       await Promise.all([...next.values()].map((connection) => this.retire(connection)));
+      this.tunnels.retain([]);
       throw new Error("Configuration unavailable: could not initialize PostgreSQL pools");
     }
   }
@@ -178,6 +217,9 @@ export class DatabaseRegistry {
     });
     try {
       // Connection preparation must never hold the shared registry queue.
+      if (connection.definition.config.ssh) {
+        await this.tunnels.ensure(connection.definition.config.ssh);
+      }
       await this.beforeDatabase?.(name);
       return await action({ config: connection.definition.config, pool: connection.pool, transactions: connection.transactions });
     } finally {
@@ -187,6 +229,7 @@ export class DatabaseRegistry {
   }
 
   async shutdown(): Promise<void> {
+    await this.tunnels.close();
     await this.synchronized(async () => {
       this.closed = true;
       const previous = [...this.active.values()];

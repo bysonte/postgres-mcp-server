@@ -6,6 +6,8 @@ Las variables siguen `POSTGRES_DB_<ID>_<PROPIEDAD>`: `<ID>` empieza con letra ma
 
 Los permisos `ENABLE_WRITE` y `ENABLE_MAINTENANCE` empiezan en `false` por base. Se pueden definir límites globales en el mismo archivo (`PG_MAX_CONNECTIONS`, `PG_IDLE_TIMEOUT_MS`, `PG_STATEMENT_TIMEOUT_MS`, `TRANSACTION_TIMEOUT_MS`, `MONITOR_INTERVAL_MS`, `ENABLE_TRANSACTION_MONITOR`, `MAX_CONCURRENT_TRANSACTIONS`); cada `POSTGRES_DB_<ID>_<PROPIEDAD>` correspondiente tiene prioridad. Los enteros requieren valores positivos y los booleanos `true` o `false`.
 
+Para bases accesibles solo localmente desde un servidor remoto, se pueden declarar perfiles `POSTGRES_SSH_<PERFIL>_HOST` (más `USER`, `PORT`, `IDENTITY_FILE`, `REMOTE_HOST`, `REMOTE_PORT`, `LOCAL_PORT` opcionales) y asociarlos con `POSTGRES_DB_<ID>_SSH=<PERFIL>`, o definir `POSTGRES_DB_<ID>_SSH_HOST` directamente en la base. Consultá `docs/ssh-tunnel.md`.
+
 La lista de bases y la política se recargan automáticamente al invocar cualquier herramienta. La configuración se valida antes de ofrecer conexiones nuevas. Al cambiar/remover una base o revocar permisos, se espera el trabajo en curso, se revierten transacciones pendientes y se cierra el pool anterior. Cuando el archivo falla o no es válido, ninguna herramienta tiene acceso hasta que se corrija.
 
 ## Compatibilidad con instancia anterior
