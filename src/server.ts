@@ -45,7 +45,7 @@ export function createServer(config: Pick<AppConfig, "name" | "version">, deps: 
   server.registerTool("execute_query", {
     description: "Ejecuta una consulta SQL de solo lectura dentro de una transacción READ ONLY.",
     inputSchema: { database, sql: z.string().min(1).describe("Consulta SELECT/WITH/EXPLAIN/SHOW") },
-  }, async ({ database: name, sql }) => use(name, ({ pool, config }) => executeReadQuery(pool, sql, config.sqlPolicy)));
+  }, async ({ database: name, sql }) => use(name, ({ pool, config }) => executeReadQuery(pool, sql, config.sqlPolicy, config.maxReadRows)));
 
   server.registerTool("execute_dml_ddl_dcl_tcl", {
     description: "Ejecuta escritura SQL si ENABLE_WRITE=true para esta base de datos. Deja la transacción pendiente hasta commit o rollback.",

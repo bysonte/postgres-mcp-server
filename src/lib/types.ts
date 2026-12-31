@@ -66,6 +66,7 @@ export interface AppConfig {
   monitorIntervalMs: number;
   enableTransactionMonitor: boolean;
   maxConcurrentTransactions: number;
+  maxReadRows?: number;
   sqlPolicy: SqlPolicy;
 }
 

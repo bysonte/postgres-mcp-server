@@ -9,6 +9,7 @@ const DEFAULTS = {
   TRANSACTION_TIMEOUT_MS: 60_000,
   MONITOR_INTERVAL_MS: 5_000,
   MAX_CONCURRENT_TRANSACTIONS: 5,
+  MAX_READ_ROWS: 1000,
   PG_MAX_CONNECTIONS: 10,
   PG_IDLE_TIMEOUT_MS: 30_000,
   PG_STATEMENT_TIMEOUT_MS: 30_000,
@@ -266,6 +267,7 @@ export function parseDatabaseDefinitions(content: string, runtimeEnv: Env = {}, 
       MONITOR_INTERVAL_MS: fileEnv[`${prefix}MONITOR_INTERVAL_MS`] ?? fileEnv.MONITOR_INTERVAL_MS,
       ENABLE_TRANSACTION_MONITOR: fileEnv[`${prefix}ENABLE_TRANSACTION_MONITOR`] ?? fileEnv.ENABLE_TRANSACTION_MONITOR,
       MAX_CONCURRENT_TRANSACTIONS: fileEnv[`${prefix}MAX_CONCURRENT_TRANSACTIONS`] ?? fileEnv.MAX_CONCURRENT_TRANSACTIONS,
+      POSTGRES_MAX_ROWS: fileEnv[`${prefix}MAX_ROWS`] ?? fileEnv.POSTGRES_MAX_ROWS,
       npm_package_version: runtimeEnv.npm_package_version,
     };
     const description = fileEnv[`${prefix}DESCRIPTION`] ?? "";
@@ -302,6 +304,7 @@ export function loadConfig(env: Env = process.env, args: string[] = process.argv
     monitorIntervalMs: readPositiveInt(env, "MONITOR_INTERVAL_MS", DEFAULTS.MONITOR_INTERVAL_MS),
     enableTransactionMonitor: readBoolean(env.ENABLE_TRANSACTION_MONITOR, true),
     maxConcurrentTransactions: readPositiveInt(env, "MAX_CONCURRENT_TRANSACTIONS", DEFAULTS.MAX_CONCURRENT_TRANSACTIONS),
+    maxReadRows: readPositiveInt(env, "POSTGRES_MAX_ROWS", DEFAULTS.MAX_READ_ROWS),
     sqlPolicy: {
       enableWrite: readBoolean(env.POSTGRES_ENABLE_WRITE, false),
       enableMaintenance: readBoolean(env.POSTGRES_ENABLE_MAINTENANCE, false),

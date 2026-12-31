@@ -15,7 +15,7 @@ function fieldSummary(fields: pg.FieldDef[] | undefined): Array<{ name: string; 
   return (fields ?? []).map((field) => ({ name: field.name, dataTypeID: field.dataTypeID }));
 }
 
-export async function executeReadQuery(pool: pg.Pool, sql: string, policy: SqlPolicy): Promise<ToolResponse> {
+export async function executeReadQuery(pool: pg.Pool, sql: string, policy: SqlPolicy, maxRows = 1000): Promise<ToolResponse> {
   const validation = validateSql(sql, SQL_KIND.READ, policy);
   if (!validation.ok) return errorResponse(validation.message);
 
@@ -25,9 +25,12 @@ export async function executeReadQuery(pool: pg.Pool, sql: string, policy: SqlPo
     const start = Date.now();
     const result = await client.query(validation.sql);
     await client.query("COMMIT");
+    const truncated = result.rows.length > maxRows;
+    const rows = truncated ? result.rows.slice(0, maxRows) : result.rows;
     return jsonResponse({
-      rows: result.rows,
-      rowCount: result.rowCount,
+      rows,
+      rowCount: truncated ? rows.length : result.rowCount,
+      ...(truncated ? { truncated: true, totalRowCount: result.rowCount ?? result.rows.length } : {}),
       fields: fieldSummary(result.fields),
       execution_time_ms: Date.now() - start,
     });

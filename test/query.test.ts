@@ -16,6 +16,17 @@ describe("query", () => {
     expect(client.released).toBe(true);
   });
 
+  it("trunca filas cuando supera el límite configurado", async () => {
+    const client = new FakeClient([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    const result = await executeReadQuery(asPool(new FakePool(client)), "SELECT id FROM x", denyPolicy, 2);
+    expect(result.isError).toBeUndefined();
+    const payload = JSON.parse(result.content[0]?.text ?? "{}") as { rows: unknown[]; rowCount: number; truncated?: boolean; totalRowCount?: number };
+    expect(payload.rows).toHaveLength(2);
+    expect(payload.rowCount).toBe(2);
+    expect(payload.truncated).toBe(true);
+    expect(payload.totalRowCount).toBe(3);
+  });
+
   it("bloquea SQL no lectura antes de tocar la DB", async () => {
     const client = new FakeClient();
     const result = await executeReadQuery(asPool(new FakePool(client)), "DELETE FROM x", denyPolicy);
